@@ -105,7 +105,9 @@ button,input,select{font:inherit;color:inherit}
 .card h2{margin:0 0 4px;font-size:19px;font-weight:700}
 .card .sub{margin:0 0 18px;color:var(--gray-500);font-size:14px}
 .layout{display:grid;grid-template-columns:360px 1fr;gap:20px;align-items:start}
-.layout>.card:first-child{position:sticky;top:130px}
+.layout>.card:first-child{position:sticky;top:130px;max-height:calc(100vh - 146px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--gray-300,#ccc) transparent}
+/* formulário fixo: se não couber na tela, rola por dentro e o botão de salvar fica sempre à vista */
+.layout>.card:first-child>button[type=submit],.layout>.card:first-child>.form-actions{position:sticky;bottom:-22px;z-index:2;box-shadow:0 -14px 0 8px #fff,0 6px 0 8px #fff}
 
 /* Barra de data */
 .datebar{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:20px;padding:16px 22px}
@@ -248,6 +250,7 @@ tr.released td{color:var(--gray-500)}
 
 @media (max-width:980px){
   .layout{grid-template-columns:1fr}
+  .layout>.card:first-child{position:static;max-height:none;overflow:visible}
   .layout>.card:first-child{position:static}
   .ed-title{display:none}
 }
@@ -1154,6 +1157,24 @@ const spanMin = (start, end) => { const d = toMin(end) - toMin(start); return d 
 const MAX_SPAN = 16 * 60;   // acima disso é quase sempre horário digitado errado
 /** Valida o fim em relação ao início: devolve a mensagem de erro ou '' */
 /* ---------- Expediente, extensões e atrasos ---------- */
+/** Formulário fixo à esquerda: a altura acompanha o espaço livre da tela (rola por dentro se precisar),
+    assim o botão de salvar fica sempre visível e só a lista da direita desce. */
+function fitStickyForms() {
+  if (fitStickyForms.raf) return;
+  fitStickyForms.raf = requestAnimationFrame(() => {
+    fitStickyForms.raf = 0;
+    const wide = window.matchMedia('(min-width: 981px)').matches;
+    document.querySelectorAll('.layout > .card:first-child').forEach(el => {
+      if (!wide || !el.offsetParent) { el.style.maxHeight = ''; return; }
+      const top = Math.max(el.getBoundingClientRect().top, 130);
+      el.style.maxHeight = Math.max(260, window.innerHeight - top - 16) + 'px';
+    });
+  });
+}
+window.addEventListener('scroll', fitStickyForms, { passive: true });
+window.addEventListener('resize', fitStickyForms);
+document.addEventListener('DOMContentLoaded', () => setTimeout(fitStickyForms, 50));
+
 const SHIFT_DEFAULT = { start: '07:00', lunch: '11:30', back: '13:30', end: '17:48', nextAt: '17:30', weekdays: [1, 2, 3, 4, 5], showMin: 3 };
 /** Expediente normal (Configurações) */
 const shift = () => ({ ...SHIFT_DEFAULT, ...((typeof Store !== 'undefined' && Store.state.settings.shift) || {}) });
@@ -1998,6 +2019,7 @@ const Editor = {
     if (tab === 'extensao') this.renderExtensions();
     if (tab === 'relatorios') this.renderReport();
     if (tab === 'config') this.fillShift();
+    fitStickyForms();
   },
 
   setDate(iso) {
