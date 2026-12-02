@@ -1031,6 +1031,15 @@ th.num{text-align:right}
           </div>
           <button class="btn btn-primary" type="submit" style="width:100%">Salvar expediente</button>
           <div class="field" style="margin:16px 0 0">
+            <label for="tv-per">Cards por tela na TV</label>
+            <select class="input" id="tv-per">
+              <option value="0">Automático (letra maior, menos cards)</option>
+              <option value="6">6 cards</option><option value="8">8 cards</option><option value="9">9 cards</option>
+              <option value="10">10 cards</option><option value="12">12 cards</option><option value="15">15 cards</option><option value="20">20 cards</option>
+            </select>
+            <small class="hint">Quando há mais colaboradores do que isso, a TV alterna entre telas a cada 12 segundos. Salva na hora.</small>
+          </div>
+          <div class="field" style="margin:16px 0 0">
             <label>Ver como fica na TV</label>
             <div class="preview-row">
               <button type="button" class="btn btn-secondary btn-sm" data-preview="inicio">Início</button>
@@ -1174,6 +1183,7 @@ window.addEventListener('scroll', fitStickyForms, { passive: true });
 window.addEventListener('resize', fitStickyForms);
 document.addEventListener('DOMContentLoaded', () => setTimeout(fitStickyForms, 50));
 
+const TV_PER_DEFAULT = 12;   // cards por tela na TV quando ainda não foi escolhido em Configurações
 const SHIFT_DEFAULT = { start: '07:00', lunch: '11:30', back: '13:30', end: '17:48', nextAt: '17:30', weekdays: [1, 2, 3, 4, 5], showMin: 3 };
 /** Expediente normal (Configurações) */
 const shift = () => ({ ...SHIFT_DEFAULT, ...((typeof Store !== 'undefined' && Store.state.settings.shift) || {}) });
@@ -2395,6 +2405,7 @@ const Editor = {
     $$('#sh-days input').forEach(i => i.checked = s.weekdays.includes(+i.value));
     $('#sh-show').value = String(s.showMin);
     $('#sh-next').value = s.nextAt || s.end;
+    $('#tv-per').value = String(Store.state.settings.tvPerPage ?? TV_PER_DEFAULT);
     ['f-sh-start', 'f-sh-lunch', 'f-sh-back', 'f-sh-end', 'f-sh-next', 'f-sh-days'].forEach(f => setFieldError(f));
   },
 
@@ -3029,6 +3040,10 @@ const Editor = {
       Store.state.settings.shift = { ...v, weekdays, showMin: +$('#sh-show').value };
       Store.commit(); this.renderExtensions(); toast('Expediente salvo. A TV já usa os novos horários.');
     });
+    $('#tv-per').addEventListener('change', e => {
+      Store.state.settings.tvPerPage = +e.target.value; Store.commit();
+      toast(+e.target.value ? `A TV vai mostrar até ${e.target.value} cards por tela.` : 'A TV vai escolher sozinha (letra maior).');
+    });
     $$('[data-preview]').forEach(b => b.addEventListener('click', () => window.open(location.href.split('#')[0] + '#tv/' + b.dataset.preview, '_blank')));
 
     $('#btn-logout').addEventListener('click', async () => {
@@ -3248,7 +3263,7 @@ const TV = {
   growToFit(max) {
     const grid = $('#tv-grid');
     let lo = parseFloat(grid.style.getPropertyValue('--s')) || 0.9, hi = max;
-    if (this.overflows()) return;
+    if (this.overflows() || this.cardsOverflow()) { hi = lo; lo = 0.4; }   // não coube: procura uma letra menor
     for (let i = 0; i < 7; i++) {
       const mid = (lo + hi) / 2;
       grid.style.setProperty('--s', mid.toFixed(3));
@@ -3376,13 +3391,18 @@ const TV = {
       // 1) Cartões, se todos couberem sem esconder atividades
       const normal = this.layout(cards.length, Math.max(1, ...cards.map(load)));
       let ok = false;
-      if (normal.fits && normal.s >= this.MIN_SCALE) { this.paint(cards, 'cards', normal, today); ok = !this.overflows(); }
+      const perCfg = +(Store.state.settings.tvPerPage ?? TV_PER_DEFAULT);   // cards por tela (Configurações); 0 = automático
+      if (!perCfg && normal.fits && normal.s >= this.MIN_SCALE) { this.paint(cards, 'cards', normal, today); ok = !this.overflows(); }
       // 2) Senão, cartões em telas que se alternam (sem modo lista): cada tela com letra grande e texto inteiro
       if (!ok) {
         const maxLoad = Math.max(1, ...cards.map(load));
-        const slots = this.pageSize(maxLoad);
-        pages = Math.max(2, Math.ceil(cards.length / slots));
-        let per = Math.ceil(cards.length / pages);              // divide por igual entre as telas
+        let per;
+        if (perCfg) {   // número fixo: telas cheias, na ordem (a última pode ter menos)
+          per = Math.min(perCfg, cards.length); pages = Math.ceil(cards.length / per);
+        } else {        // automático: letra grande, pessoas divididas por igual entre as telas
+          pages = Math.max(2, Math.ceil(cards.length / this.pageSize(maxLoad)));
+          per = Math.ceil(cards.length / pages);
+        }
         if (resetPage || this.page >= pages) this.page = 0;
         const slice = () => cards.slice(this.page * per, (this.page + 1) * per);
         // em telas: letra cresce até o máximo e os cartões ocupam a altura toda (sem buraco embaixo)
@@ -3391,9 +3411,12 @@ const TV = {
           return { ...l, rows: r, rowH: Math.max(l.rowH, (grid.clientHeight - 3.6 * u - 1.6 * u * (r - 1)) / r - 2) };
         };
         this.paint(slice(), 'cards', fill(this.layout(per, maxLoad, 1.3)), today);
-        this.growToFit(1.6);
-        // se algum texto ainda não couber, usa mais telas com menos cartões
-        while (this.overflows() && per > 1) {
+        // a última tela (com menos cards) usa a mesma letra das telas cheias, para não "pular" de tamanho
+        const full = slice().length === per;
+        this.growToFit(full || !this.fullScale ? 1.6 : this.fullScale);
+        if (full) this.fullScale = parseFloat(grid.style.getPropertyValue('--s')) || null;
+        // se algum texto ainda não couber, usa mais telas com menos cartões (só no automático; no fixo a letra diminui)
+        while (!perCfg && this.overflows() && per > 1) {
           pages++; per = Math.ceil(cards.length / pages);
           if (this.page >= pages) this.page = 0;
           this.paint(slice(), 'cards', fill(this.layout(per, maxLoad, 1.3)), today);
