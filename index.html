@@ -317,7 +317,7 @@ tr.released td{color:var(--gray-500)}
 .tv-name{font-size:calc(var(--k)*3.8);white-space:nowrap;font-weight:800;line-height:1.05;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;;display:block}
 .tv-sector{font-size:calc(var(--k)*2);color:var(--gray-400);font-weight:600;text-transform:uppercase;letter-spacing:.08em;margin-top:calc(var(--k)*.4)}
 .tv-progress-txt{margin-left:auto;font-size:calc(var(--k)*2.2);font-weight:700;color:var(--olive-300);white-space:nowrap;font-variant-numeric:tabular-nums}
-.tv-list{list-style:none;margin:calc(var(--k)*1.3) 0 0;padding:0;flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:calc(var(--k)*.7)}
+.tv-list{list-style:none;margin:calc(var(--k)*1.3) 0 0;padding:0;flex:1 1 auto;min-height:0;overflow:visible;display:flex;flex-direction:column;gap:calc(var(--k)*.7)}
 .tv-item{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:calc(var(--k)*1.6);padding:calc(var(--k)*.75) calc(var(--k)*1.4);
   background:rgba(255,255,255,.06);border-radius:calc(var(--k)*.9);border-left:calc(var(--k)*.7) solid var(--olive-400);font-size:calc(var(--k)*2.8);font-weight:600;line-height:1.15;flex:none}
 .tv-item.p-alta{border-left-color:var(--danger-tv)}
@@ -351,10 +351,10 @@ tr.released td{color:var(--gray-500)}
 .tv-item:has(.tv-time.none){grid-template-columns:1fr}
 .tv-mq{font-size:.6em;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--olive-300);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
 .tv-grid.list .tv-mq{font-size:.72em;align-self:center}
-.tv-role{display:block;width:fit-content;max-width:100%;font-size:.78em;font-weight:800;color:#111;background:#fff;line-height:1.2;margin-top:.25em;padding:.12em .5em;border-radius:.35em;overflow-wrap:anywhere}
+.tv-role{display:block;width:fit-content;max-width:100%;font-size:.78em;font-weight:800;color:#111;background:#fff;line-height:1.2;margin-top:.25em;padding:.12em .5em;border-radius:.35em;overflow-wrap:anywhere;word-break:break-word}
 .tv-grid.list .tv-role{display:inline;margin:0}
-.tv-with{font-size:.72em;color:var(--olive-300);font-weight:600;line-height:1.25;margin-top:.1em;overflow-wrap:anywhere}
-.tv-desc{overflow-wrap:anywhere}
+.tv-with{font-size:.72em;color:var(--olive-300);font-weight:600;line-height:1.25;margin-top:.1em;overflow-wrap:anywhere;word-break:break-word}
+.tv-desc{overflow-wrap:anywhere;word-break:break-word}
 .tv-tag{display:inline-block;font-size:.6em;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:.15em .55em;border-radius:.4em;margin-right:.6em;vertical-align:.2em;line-height:1.2}
 .tv-tag.alta{background:var(--danger-tv);color:var(--charcoal-950)}
 .tv-tag.andamento{background:var(--olive-400);color:var(--charcoal-950)}
@@ -363,7 +363,7 @@ tr.released td{color:var(--gray-500)}
 .tv-tag.ajudante{background:transparent;color:#f4d77a;box-shadow:inset 0 0 0 .12em #f4d77a}
 .tv-item.s-concluida{opacity:.5;background:transparent}
 .tv-item.s-concluida .tv-desc{text-decoration:line-through}
-.tv-card{position:relative}
+.tv-card{position:relative;overflow:hidden}   /* o corte acontece na borda do cartão, não na lista */
 .tv-more{position:absolute;right:calc(var(--k)*2.2);bottom:calc(var(--k)*.35);font-size:calc(var(--k)*1.7);color:var(--olive-300);font-weight:700}
 .tv-none{margin-top:calc(var(--k)*2);font-size:calc(var(--k)*2.6);color:var(--gray-500);font-weight:600}
 .tv-empty{grid-column:1/-1;grid-row:1/-1;display:grid;place-items:center;text-align:center}
@@ -3263,7 +3263,7 @@ const TV = {
   growToFit(max) {
     const grid = $('#tv-grid');
     let lo = parseFloat(grid.style.getPropertyValue('--s')) || 0.9, hi = max;
-    if (this.overflows() || this.cardsOverflow()) { hi = lo; lo = 0.4; }   // não coube: procura uma letra menor
+    if (this.overflows() || this.cardsOverflow()) { hi = lo; lo = 0.7; }   // não coube: procura uma letra menor (com piso)
     for (let i = 0; i < 7; i++) {
       const mid = (lo + hi) / 2;
       grid.style.setProperty('--s', mid.toFixed(3));
@@ -3272,8 +3272,7 @@ const TV = {
     grid.style.setProperty('--s', lo.toFixed(3));
   },
   /** Algum cartão passou da sua célula (ex.: nome muito longo)? */
-  cardsOverflow() { return $$('#tv-grid .tv-card').some(c => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1)
-    || $$('#tv-grid .tv-name').some(n => n.scrollWidth > n.clientWidth + 1); },
+  cardsOverflow() { return $$('#tv-grid .tv-name').some(n => n.scrollWidth > n.clientWidth + 3); },
   MIN_SCALE: 0.88,   // tamanho mínimo da letra nos cartões; abaixo disso a TV divide em telas que se alternam
   /** Quantos cartões cabem numa tela com letra confortável (escala ≥ MIN_SCALE): usado para dividir em telas. */
   pageSize(maxLoad) {
@@ -3328,7 +3327,17 @@ const TV = {
     else { grid.style.gridTemplateRows = `repeat(${Math.min(rows, Math.ceil(groups.length / cols)) || 1}, ${Math.floor(rowH)}px)`; grid.style.alignContent = 'start'; grid.style.gridAutoFlow = 'row'; }
     grid.innerHTML = groups.map((g, i) => this.cardHTML(g, i, today)).join('');
   },
-  overflows() { return $$('#tv-grid .tv-list').some(ul => ul.scrollHeight > ul.clientHeight + 1 || ul.scrollWidth > ul.clientWidth + 1); },
+  /** Alguma atividade passa da borda do seu cartão? Mede a posição real dos itens (não depende de como o
+      navegador da TV calcula a altura da lista, que em alguns aparelhos vem quase zero). */
+  overflows() { return $$('#tv-grid .tv-card').some(c => this.cardOverflow(c)); },
+  cardOverflow(card) {
+    const r = card.getBoundingClientRect(), cs = getComputedStyle(card);
+    const bottom = r.bottom - (parseFloat(cs.paddingBottom) || 0) * 0.5 + 2, right = r.right + 1;
+    return [...card.querySelectorAll('.tv-item')].some(it => {
+      const b = it.getBoundingClientRect();
+      return b.bottom > bottom || b.right > right || it.scrollWidth > it.clientWidth + 3;
+    });
+  },
 
   /** Modo lista: testa 1, 2 e 3 colunas de linhas e várias escalas; fica com a maior letra em que nada é cortado. */
   fitList(groups, today) {
@@ -3441,14 +3450,15 @@ const TV = {
   trimOverflow() {
     let total = 0;
     $$('.tv-list').forEach(ul => {
-      if (ul.scrollHeight <= ul.clientHeight + 1) return;
+      const card = ul.closest('.tv-card');
+      if (!card || !this.cardOverflow(card)) return;
       const items = [...ul.children];
       // o aviso fica no canto inferior do cartão (fora da lista), sem roubar espaço das atividades
       const more = document.createElement('div');
       more.className = 'tv-more';
       ul.parentElement.appendChild(more);
       let hidden = 0;
-      for (let i = items.length - 1; i > 0 && ul.scrollHeight > ul.clientHeight + 1; i--) {
+      for (let i = items.length - 1; i > 0 && this.cardOverflow(card); i--) {
         items[i].remove(); hidden++;
         more.textContent = `+ ${plural(hidden, 'atividade', 'atividades')}`;
       }
