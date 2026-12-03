@@ -479,6 +479,10 @@ tbody tr:hover td{background:var(--olive-50)}
 .tv-alert svg{width:calc(var(--u)*2.6);height:calc(var(--u)*2.6)}
 @keyframes alertPulse{50%{box-shadow:0 0 0 calc(var(--u)*.8) rgba(168,65,58,.25)}}
 /* TV: faixa de almoço / expediente estendido */
+.tv-ahead{flex:none;display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*1.4);margin:calc(var(--u)*1.4) calc(var(--u)*2.4) 0;padding:calc(var(--u)*.9) calc(var(--u)*2);
+  background:#f4d77a;color:var(--charcoal-950);border-radius:calc(var(--u)*.9);font-size:calc(var(--u)*2.6);font-weight:900;letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;animation:stripIn .5s var(--ease)}
+.tv-ahead[hidden]{display:none}
+.tv-ahead small{font-size:.62em;font-weight:700;letter-spacing:.06em;opacity:.75}
 .tv-break{flex:none;display:flex;align-items:center;gap:calc(var(--u)*1.6);margin:0 calc(var(--u)*2.4) calc(var(--u)*1.2);padding:calc(var(--u)*1) calc(var(--u)*1.8);
   background:rgba(184,175,110,.14);border-left:calc(var(--u)*.6) solid var(--olive-300);border-radius:calc(var(--u)*.8);white-space:nowrap;overflow:hidden}
 .tv-break-title{display:flex;align-items:center;gap:calc(var(--u)*.8);font-size:calc(var(--u)*1.7);font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--olive-300);flex:none}
@@ -1085,6 +1089,7 @@ th.num{text-align:right}
     <div class="tv-alert" id="tv-alert" hidden></div>
     <div class="tv-clock" id="tv-clock"></div>
   </header>
+  <div class="tv-ahead" id="tv-ahead" hidden></div>
   <main class="tv-grid" id="tv-grid"></main>
   <div class="tv-break" id="tv-break" hidden></div>
   <div class="tv-clean" id="tv-clean" hidden></div>
@@ -1281,7 +1286,7 @@ const LocalStorageAdapter = {
    Carrega os últimos DAY_WINDOW dias e todos os futuros. Mesma interface do LocalStorageAdapter. */
 const DAY_WINDOW = 62;
 const clone = o => JSON.parse(JSON.stringify(o));
-const APP_BUILD = '2026-12-03-concluidas';   // muda a cada publicação: as telas abertas se atualizam sozinhas
+const APP_BUILD = '2026-12-03-faixa-amanha';   // muda a cada publicação: as telas abertas se atualizam sozinhas
 
 /* Atualização automática: de 3 em 3 minutos confere se há versão nova publicada.
    TV: recarrega sozinha (depois de terminar qualquer gravação). Computador: mostra um aviso com botão. */
@@ -3213,7 +3218,9 @@ const TV = {
       if (Store.adapter !== CloudAdapter || !CloudAdapter.db) return;
       let id = localStorage.getItem('tela-id'); if (!id) { id = uid(); localStorage.setItem('tela-id', id); }
       CloudAdapter.db.doc('telas/' + id).set({ build: APP_BUILD, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1,
-        s: $('#tv-grid').style.getPropertyValue('--s') || '', ua: navigator.userAgent.slice(0, 180), at: new Date().toISOString() }).catch(() => {});
+        s: $('#tv-grid').style.getPropertyValue('--s') || '', ua: navigator.userAgent.slice(0, 180), at: new Date().toISOString(),
+        clock: new Date().toString().slice(0, 33), view: JSON.stringify(this.view()), cards: $$('#tv-grid .tv-card').length, pages: this.pages || 1,
+        label: ($('.tv-date small') || {}).textContent || '' }).catch(() => {});
     } catch { /* nada: é só diagnóstico */ }
   },
   stop() { this.timers.forEach(clearInterval); this.timers = []; },
@@ -3511,6 +3518,11 @@ const TV = {
     const weekday = formatLong(v.date).split(',')[0].toLowerCase();
     const label = !v.ahead ? 'Atividades do dia' : v.date === addDays(today, 1) ? 'Atividades de amanhã' : `Atividades de ${weekday}`;
     kicker.textContent = label; kicker.classList.toggle('ahead', v.ahead);
+    // Faixa grande acima dos cartões: não deixa dúvida de que a TV já mostra o próximo dia
+    const aheadEl = $('#tv-ahead');
+    aheadEl.hidden = !v.ahead;
+    aheadEl.innerHTML = v.ahead ? `▶ Programação de ${v.date === addDays(today, 1) ? 'amanhã' : weekday} <small>· as atividades de hoje continuam no painel de gestão</small>` : '';
+    if (this.lastAhead !== v.date) { this.lastAhead = v.date; setTimeout(() => this.heartbeat(), 2000); }   // registra a troca
 
     const all = this.dayList();
     const { busy: cards, idle } = this.cards();
