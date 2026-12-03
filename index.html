@@ -1043,6 +1043,10 @@ th.num{text-align:right}
             <small class="hint">Quando há mais colaboradores do que isso, a TV alterna entre telas a cada 12 segundos. Salva na hora.</small>
           </div>
           <div class="field" style="margin:16px 0 0">
+            <label class="check" style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-weight:600"><input type="checkbox" id="tv-show-done"> Mostrar na TV as atividades concluídas</label>
+            <small class="hint">Desmarcado (padrão): quando uma atividade é concluída, ela some da TV. No painel de gestão ela continua aparecendo.</small>
+          </div>
+          <div class="field" style="margin:16px 0 0">
             <label for="tv-zoom">Tamanho da letra na TV</label>
             <select class="input" id="tv-zoom">
               <option value="0.7">70% (bem menor)</option><option value="0.8">80%</option><option value="0.9">90%</option>
@@ -1277,7 +1281,7 @@ const LocalStorageAdapter = {
    Carrega os últimos DAY_WINDOW dias e todos os futuros. Mesma interface do LocalStorageAdapter. */
 const DAY_WINDOW = 62;
 const clone = o => JSON.parse(JSON.stringify(o));
-const APP_BUILD = '2026-12-03-telas';   // muda a cada publicação: as telas abertas se atualizam sozinhas
+const APP_BUILD = '2026-12-03-concluidas';   // muda a cada publicação: as telas abertas se atualizam sozinhas
 
 /* Atualização automática: de 3 em 3 minutos confere se há versão nova publicada.
    TV: recarrega sozinha (depois de terminar qualquer gravação). Computador: mostra um aviso com botão. */
@@ -2520,6 +2524,7 @@ const Editor = {
     $('#sh-next').value = s.nextAt || s.end;
     $('#tv-per').value = String(Store.state.settings.tvPerPage ?? TV_PER_DEFAULT);
     $('#tv-zoom').value = String(Store.state.settings.tvZoom || 1);
+    $('#tv-show-done').checked = !!Store.state.settings.tvShowDone;
     ['f-sh-start', 'f-sh-lunch', 'f-sh-back', 'f-sh-end', 'f-sh-next', 'f-sh-days'].forEach(f => setFieldError(f));
   },
 
@@ -3154,6 +3159,10 @@ const Editor = {
       Store.state.settings.shift = { ...v, weekdays, showMin: +$('#sh-show').value };
       Store.commit(); this.renderExtensions(); toast('Expediente salvo. A TV já usa os novos horários.');
     });
+    $('#tv-show-done').addEventListener('change', e => {
+      Store.state.settings.tvShowDone = e.target.checked; Store.commit();
+      toast(e.target.checked ? 'A TV vai mostrar também as concluídas.' : 'Atividades concluídas somem da TV.');
+    });
     $('#tv-zoom').addEventListener('change', e => {
       Store.state.settings.tvZoom = +e.target.value; Store.commit();
       toast(`Letra da TV em ${Math.round(+e.target.value * 100)}%.`);
@@ -3384,7 +3393,10 @@ const TV = {
     const day = this.dayList();
     const byCollab = new Map(Store.collaborators().map(c => [c.id, { c, items: [] }]));
     day.forEach(a => byCollab.get(a.collaboratorId)?.items.push(a));
-    const groups = [...byCollab.values()].map(g => ({ ...g, items: sortAssignments(g.items) }));
+    // Concluídas saem da TV (opção em Configurações); o contador do cartão continua contando todas
+    const showDone = !!Store.state.settings.tvShowDone;
+    const groups = [...byCollab.values()].map(g => ({ ...g, total: g.items.length, done: g.items.filter(a => a.status === 'concluida').length,
+      items: sortAssignments(showDone ? g.items : g.items.filter(a => a.status !== 'concluida')) }));
     return { busy: groups.filter(g => g.items.length), idle: groups.filter(g => !g.items.length) };
   },
 
@@ -3430,14 +3442,15 @@ const TV = {
     return t.join('');
   },
 
-  cardHTML({ c, items }, i, today) {
-    const done = items.filter(a => a.status === 'concluida').length;
+  cardHTML({ c, items, total, done }, i, today) {
+    if (done == null) done = items.filter(a => a.status === 'concluida').length;
+    if (total == null) total = items.length;
     const hasLate = items.some(a => isLate(a, a.date));
     return `<article class="tv-card ${hasLate ? 'has-late' : ''}" style="animation-delay:${i * 40}ms">
       <div class="tv-card-head">
         <div class="tv-avatar">${esc(initials(c.name))}</div>
         <div class="tv-who"><div class="tv-name">${esc(c.name)}</div></div>
-        <div class="tv-progress-txt">${done}/${items.length}</div>
+        <div class="tv-progress-txt">${done}/${total}</div>
       </div>
       <ul class="tv-list">${items.map(a => {
         const t = Store.teamWithRoles(a.date || today, a);
@@ -3533,7 +3546,10 @@ const TV = {
         + (team.length ? 0.4 + (withLen > 30 ? 0.35 : 0) : 0);
     }, 0);
     let pages = 1;
-    if (!all.length) {
+    if (all.length && !cards.length) {   // tudo concluído
+      grid.className = 'tv-grid'; grid.removeAttribute('style');
+      grid.innerHTML = `<div class="tv-empty"><div><strong>Todas as atividades ${v.ahead ? 'programadas' : 'do dia'} foram concluídas</strong><span>Novas atividades aparecerão aqui assim que forem atribuídas.</span></div></div>`;
+    } else if (!all.length) {
       grid.className = 'tv-grid'; grid.removeAttribute('style');
       grid.innerHTML = `<div class="tv-empty"><div><strong>Nenhuma atividade programada ${v.ahead ? (v.date === addDays(today, 1) ? 'para amanhã' : 'para ' + formatLong(v.date).split(',')[0].toLowerCase()) : 'para hoje'}</strong><span>As atividades aparecerão aqui assim que forem atribuídas.</span></div></div>`;
     } else {
