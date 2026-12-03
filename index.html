@@ -297,6 +297,8 @@ tr.released td{color:var(--gray-500)}
    --u é uma unidade que se adapta tanto à altura quanto à largura da tela
    ========================================================================= */
 .tv{--u:min(1vh,0.5625vw);position:fixed;inset:0;background:var(--charcoal-950);color:#F4F4F2;display:flex;flex-direction:column;cursor:none;overflow:hidden}
+/* monitor em pé (vertical): a unidade de tamanho passa a seguir a largura, para não ficar tudo miúdo */
+@media (orientation:portrait){ .tv{--u:0.72vw} }
 .tv-head{background:#fff;color:var(--charcoal);display:flex;align-items:center;gap:calc(var(--u)*4);padding:calc(var(--u)*.8) calc(var(--u)*3);
   border-bottom:calc(var(--u)*.8) solid var(--olive-400);flex:none}
 .tv-logo{height:calc(var(--u)*6.8);width:auto}
@@ -354,8 +356,8 @@ tr.released td{color:var(--gray-500)}
 .tv-role{display:block;width:fit-content;max-width:100%;font-size:.78em;font-weight:800;color:#111;background:#fff;line-height:1.2;margin-top:.25em;padding:.12em .5em;border-radius:.35em;overflow-wrap:anywhere;word-break:break-word}
 .tv-grid.list .tv-role{display:inline;margin:0}
 .tv-with{font-size:.72em;color:var(--olive-300);font-weight:600;line-height:1.25;margin-top:.1em;overflow-wrap:anywhere;word-break:break-word}
-.tv-desc{overflow-wrap:anywhere;word-break:break-word}
-.tv-tag{display:inline-block;font-size:.6em;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:.15em .55em;border-radius:.4em;margin-right:.6em;vertical-align:.2em;line-height:1.2}
+.tv-desc{overflow-wrap:break-word}
+.tv-tag{display:inline-block;font-size:.6em;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:.15em .55em;border-radius:.4em;margin-right:.6em;vertical-align:.2em;line-height:1.2;white-space:nowrap}
 .tv-tag.alta{background:var(--danger-tv);color:var(--charcoal-950)}
 .tv-tag.andamento{background:var(--olive-400);color:var(--charcoal-950)}
 .tv-tag.noite{background:#c9c4f2;color:var(--charcoal-950)}
@@ -1040,6 +1042,14 @@ th.num{text-align:right}
             <small class="hint">Quando há mais colaboradores do que isso, a TV alterna entre telas a cada 12 segundos. Salva na hora.</small>
           </div>
           <div class="field" style="margin:16px 0 0">
+            <label for="tv-zoom">Tamanho da letra na TV</label>
+            <select class="input" id="tv-zoom">
+              <option value="0.7">70% (bem menor)</option><option value="0.8">80%</option><option value="0.9">90%</option>
+              <option value="1">100% (padrão)</option><option value="1.1">110%</option><option value="1.2">120%</option><option value="1.3">130% (bem maior)</option>
+            </select>
+            <small class="hint">Use se o texto ficar grande ou pequeno demais em alguma TV. Salva na hora; a TV atualiza sozinha em alguns segundos.</small>
+          </div>
+          <div class="field" style="margin:16px 0 0">
             <label>Ver como fica na TV</label>
             <div class="preview-row">
               <button type="button" class="btn btn-secondary btn-sm" data-preview="inicio">Início</button>
@@ -1183,6 +1193,8 @@ window.addEventListener('scroll', fitStickyForms, { passive: true });
 window.addEventListener('resize', fitStickyForms);
 document.addEventListener('DOMContentLoaded', () => setTimeout(fitStickyForms, 50));
 
+/** Unidade de tamanho da TV em px (igual à --u do CSS): deitado = 1% da altura (limitado pela largura); em pé = 0,72% da largura */
+const tvUnit = () => innerHeight > innerWidth ? innerWidth * 0.0072 : Math.min(innerHeight / 100, innerWidth * 0.005625);
 const TV_PER_DEFAULT = 12;   // cards por tela na TV quando ainda não foi escolhido em Configurações
 const SHIFT_DEFAULT = { start: '07:00', lunch: '11:30', back: '13:30', end: '17:48', nextAt: '17:30', weekdays: [1, 2, 3, 4, 5], showMin: 3 };
 /** Expediente normal (Configurações) */
@@ -2406,6 +2418,7 @@ const Editor = {
     $('#sh-show').value = String(s.showMin);
     $('#sh-next').value = s.nextAt || s.end;
     $('#tv-per').value = String(Store.state.settings.tvPerPage ?? TV_PER_DEFAULT);
+    $('#tv-zoom').value = String(Store.state.settings.tvZoom || 1);
     ['f-sh-start', 'f-sh-lunch', 'f-sh-back', 'f-sh-end', 'f-sh-next', 'f-sh-days'].forEach(f => setFieldError(f));
   },
 
@@ -3040,6 +3053,10 @@ const Editor = {
       Store.state.settings.shift = { ...v, weekdays, showMin: +$('#sh-show').value };
       Store.commit(); this.renderExtensions(); toast('Expediente salvo. A TV já usa os novos horários.');
     });
+    $('#tv-zoom').addEventListener('change', e => {
+      Store.state.settings.tvZoom = +e.target.value; Store.commit();
+      toast(`Letra da TV em ${Math.round(+e.target.value * 100)}%.`);
+    });
     $('#tv-per').addEventListener('change', e => {
       Store.state.settings.tvPerPage = +e.target.value; Store.commit();
       toast(+e.target.value ? `A TV vai mostrar até ${e.target.value} cards por tela.` : 'A TV vai escolher sozinha (letra maior).');
@@ -3226,7 +3243,7 @@ const TV = {
      couber todo mundo, usa a grade mais densa legível e alterna as páginas. */
   layout(n, load, maxS = 0.9) { return this._layout(n, load, { CARD_W: 46, HEAD: 11, ITEM: 5.8, CAP: 12, MAX_S: maxS }); },
   _layout(n, maxItems, { CARD_W, HEAD, ITEM, CAP, MAX_S = 0.9 }) {
-    const u = Math.min(innerHeight / 100, innerWidth * 0.005625);
+    const u = tvUnit();
     const grid = $('#tv-grid');
     const W = grid.clientWidth / u - 4.8, H = grid.clientHeight / u - 3.6;   // descontando o padding da grade
     const GAP = 1.6, MIN_S = 0.56;
@@ -3273,6 +3290,8 @@ const TV = {
   },
   /** Algum cartão passou da sua célula (ex.: nome muito longo)? */
   cardsOverflow() { return $$('#tv-grid .tv-name').some(n => n.scrollWidth > n.clientWidth + 3); },
+  /** Ajuste manual do tamanho da letra (Configurações → Tamanho da letra na TV); 1 = padrão */
+  zoom() { const z = +(Store.state.settings.tvZoom || 1); return z >= 0.5 && z <= 2 ? z : 1; },
   MIN_SCALE: 0.88,   // tamanho mínimo da letra nos cartões; abaixo disso a TV divide em telas que se alternam
   /** Quantos cartões cabem numa tela com letra confortável (escala ≥ MIN_SCALE): usado para dividir em telas. */
   pageSize(maxLoad) {
@@ -3321,7 +3340,7 @@ const TV = {
   paint(groups, mode, { cols, rows, rowH, s }, today) {
     const grid = $('#tv-grid');
     grid.className = 'tv-grid' + (mode === 'list' ? ' list' : '');
-    grid.style.setProperty('--s', s.toFixed(3));
+    grid.style.setProperty('--s', (s * this.zoom()).toFixed(3));
     grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
     if (mode === 'list') { grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`; grid.style.alignContent = 'stretch'; grid.style.gridAutoFlow = 'column'; }
     else { grid.style.gridTemplateRows = `repeat(${Math.min(rows, Math.ceil(groups.length / cols)) || 1}, ${Math.floor(rowH)}px)`; grid.style.alignContent = 'start'; grid.style.gridAutoFlow = 'row'; }
@@ -3391,7 +3410,16 @@ const TV = {
 
     const grid = $('#tv-grid');
     // "Peso" de cada cartão: atividades com colega ("com Fulano") ou descrição longa ocupam mais altura
-    const load = g => g.items.reduce((t, a) => t + 1 + (Store.teammates(a.date || today, a).length ? 0.5 : 0) + (a.role ? 0.5 : 0) + (a.activity.description.length > 24 ? 0.45 : 0), 0);
+    // estimativa de linhas de cada cartão (a letra é calculada a partir disso, sem medir a tela)
+    const load = g => g.items.reduce((t, a) => {
+      const team = Store.teamWithRoles(a.date || today, a), withLen = team.map(x => x.c.name.split(' ')[0] + postRole(x)).join(', ').length;
+      const tags = (POSTS[a.post] ? 9 : 0) + (a.status === 'andamento' ? 13 : 0) + (isLate(a, a.date || today) ? 9 : 0);
+      const descLen = a.activity.description.length + tags;
+      return t + 1
+        + (descLen > 18 ? 0.45 : 0) + (descLen > 38 ? 0.45 : 0)
+        + (a.role ? 0.5 + (a.role.length > 24 ? 0.35 : 0) : 0)
+        + (team.length ? 0.4 + (withLen > 30 ? 0.35 : 0) : 0);
+    }, 0);
     let pages = 1;
     if (!all.length) {
       grid.className = 'tv-grid'; grid.removeAttribute('style');
@@ -3401,7 +3429,7 @@ const TV = {
       const normal = this.layout(cards.length, Math.max(1, ...cards.map(load)));
       let ok = false;
       const perCfg = +(Store.state.settings.tvPerPage ?? TV_PER_DEFAULT);   // cards por tela (Configurações); 0 = automático
-      if (!perCfg && normal.fits && normal.s >= this.MIN_SCALE) { this.paint(cards, 'cards', normal, today); ok = !this.overflows(); }
+      if (!perCfg && normal.fits && normal.s >= this.MIN_SCALE) { this.paint(cards, 'cards', normal, today); ok = true; }
       // 2) Senão, cartões em telas que se alternam (sem modo lista): cada tela com letra grande e texto inteiro
       if (!ok) {
         const maxLoad = Math.max(1, ...cards.map(load));
@@ -3416,20 +3444,12 @@ const TV = {
         const slice = () => cards.slice(this.page * per, (this.page + 1) * per);
         // em telas: letra cresce até o máximo e os cartões ocupam a altura toda (sem buraco embaixo)
         const fill = l => {
-          const u = Math.min(innerHeight / 100, innerWidth * 0.005625), r = Math.ceil(per / l.cols);
+          const u = tvUnit(), r = Math.ceil(per / l.cols);
           return { ...l, rows: r, rowH: Math.max(l.rowH, (grid.clientHeight - 3.6 * u - 1.6 * u * (r - 1)) / r - 2) };
         };
+        // O tamanho da letra sai só da conta (tamanho da tela × quantidade de cards), igual em qualquer aparelho.
+        // Não medimos o texto depois de desenhado: o navegador de algumas TVs mede errado (para mais ou para menos).
         this.paint(slice(), 'cards', fill(this.layout(per, maxLoad, 1.3)), today);
-        // a última tela (com menos cards) usa a mesma letra das telas cheias, para não "pular" de tamanho
-        const full = slice().length === per;
-        this.growToFit(full || !this.fullScale ? 1.6 : this.fullScale);
-        if (full) this.fullScale = parseFloat(grid.style.getPropertyValue('--s')) || null;
-        // se algum texto ainda não couber, usa mais telas com menos cartões (só no automático; no fixo a letra diminui)
-        while (!perCfg && this.overflows() && per > 1) {
-          pages++; per = Math.ceil(cards.length / pages);
-          if (this.page >= pages) this.page = 0;
-          this.paint(slice(), 'cards', fill(this.layout(per, maxLoad, 1.3)), today);
-        }
       }
       this.trimOverflow();
     }
