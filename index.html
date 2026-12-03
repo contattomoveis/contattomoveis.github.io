@@ -1275,9 +1275,71 @@ const LocalStorageAdapter = {
    Carrega os últimos DAY_WINDOW dias e todos os futuros. Mesma interface do LocalStorageAdapter. */
 const DAY_WINDOW = 62;
 const clone = o => JSON.parse(JSON.stringify(o));
+const APP_BUILD = '2026-12-03-mescla';   // muda a cada publicação: as telas abertas se atualizam sozinhas
+
+/* Atualização automática: de 3 em 3 minutos confere se há versão nova publicada.
+   TV: recarrega sozinha (depois de terminar qualquer gravação). Computador: mostra um aviso com botão. */
+const AutoUpdate = {
+  start() { setInterval(() => this.check(), 180000); setTimeout(() => this.check(), 60000); },
+  async check() {
+    try {
+      const html = await fetch(location.pathname + '?b=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
+      const m = html.match(/const APP_BUILD = '([^']+)'/);
+      if (!m || m[1] === APP_BUILD) return;
+      const busy = typeof CloudAdapter !== 'undefined' && (Object.values(CloudAdapter.inflight).some(Boolean) || Object.keys(CloudAdapter.queued).length);
+      if (busy) return;   // espera terminar de salvar
+      const go = () => location.replace(location.pathname + '?v=' + encodeURIComponent(m[1]) + location.hash);
+      if (currentView === 'tv') return go();
+      if (document.getElementById('upd-bar')) return;
+      const bar = document.createElement('div');
+      bar.id = 'upd-bar';
+      bar.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9999;background:#2b2b2b;color:#fff;padding:12px 16px;border-radius:12px;display:flex;gap:14px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.3);font:600 14px Barlow,system-ui,sans-serif';
+      bar.innerHTML = 'Nova versão do painel disponível.<button type="button" class="btn btn-primary btn-sm">Atualizar agora</button>';
+      bar.querySelector('button').onclick = go;
+      document.body.appendChild(bar);
+    } catch { /* sem internet: tenta na próxima */ }
+  }
+};
+
+/* Mescla de três vias: junta o que ESTE computador mudou (base → local) com a versão atual da nuvem (server).
+   Listas de itens com id (atribuições, colaboradores, máquinas...) são mescladas item a item e, dentro do item,
+   campo a campo. Assim dois computadores lançando ao mesmo tempo não apagam o trabalho um do outro. */
+const Merge = {
+  eq: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  isObj: o => !!o && typeof o === 'object' && !Array.isArray(o),
+  isIdArray: a => Array.isArray(a) && a.length > 0 && a.every(x => Merge.isObj(x) && 'id' in x),
+  value(base, local, server) {
+    if (Merge.eq(local, base)) return server === undefined ? local : server;   // não mexi aqui: vale a nuvem
+    if (server === undefined || Merge.eq(server, base)) return local;          // só eu mexi
+    if (Array.isArray(local) && Array.isArray(server) && [base, local, server].some(Merge.isIdArray))
+      return Merge.idArray(Array.isArray(base) ? base : [], local, server);
+    if (Merge.isObj(local) && Merge.isObj(server)) {
+      const b = Merge.isObj(base) ? base : {}, out = { ...server };
+      for (const k of new Set([...Object.keys(local), ...Object.keys(b)])) {
+        const v = Merge.value(b[k], local[k], server[k]);
+        if (v === undefined) delete out[k]; else out[k] = v;
+      }
+      return out;
+    }
+    return local;   // os dois mudaram o mesmo valor simples: vale o último a salvar
+  },
+  idArray(base, local, server) {
+    const B = new Map(base.map(x => [x.id, x])), L = new Map(local.map(x => [x.id, x])), out = [];
+    for (const sv of server) {
+      if (B.has(sv.id) && !L.has(sv.id)) continue;                                   // apagado neste computador
+      out.push(L.has(sv.id) && B.has(sv.id) && !Merge.eq(L.get(sv.id), B.get(sv.id))
+        ? Merge.value(B.get(sv.id), L.get(sv.id), sv)                                // alterado aqui: junta campo a campo
+        : sv);
+    }
+    const S = new Set(server.map(x => x.id));
+    for (const l of local) if (!B.has(l.id) && !S.has(l.id)) out.push(l);           // novo neste computador
+    return out;
+  }
+};
 const CloudAdapter = {
   db: null, base: null, days: {}, sent: {}, queued: {}, inflight: {}, retried: {}, listeners: [], readOnly: false,
   loaded: {},   // como cada documento estava quando a tela carregou os dados: só o que ESTE aparelho mudou é enviado
+  mergeBase: {}, // por documento: de qual versão partiram as mudanças que ainda vão ser enviadas
   init(db) {
     this.db = db;
     const since = addDays(todayISO(), -DAY_WINDOW);
@@ -1344,6 +1406,7 @@ const CloudAdapter = {
     for (const [path, json] of Object.entries(docs)) {
       const was = this.loaded[path] ?? (path === 'painel/base' ? null : emptyDay(path.slice(5)));
       if (json === was) continue;
+      if (!(path in this.mergeBase)) this.mergeBase[path] = was;   // versão de partida das mudanças deste computador
       this.loaded[path] = json;
       if (path === 'painel/base') {
         const { assignments, routineDays, ...base } = state;
@@ -1361,16 +1424,34 @@ const CloudAdapter = {
     this.inflight[path] = true;
     while (this.queued[path]) {
       const data = this.queued[path]; delete this.queued[path];
-      const json = JSON.stringify(data);
-      if (this.sent[path] === json || this.readOnly) continue;
+      if (this.readOnly) continue;
       SyncUI.set('saving');
-      try { await this.db.doc(path).set(data); this.sent[path] = json; this.retried[path] = false; }
-      catch (e) {
-        if ((e?.code === 'unavailable' || !e?.code) && !this.retried[path]) {        // instabilidade: tenta de novo uma vez
-          this.retried[path] = true;
-          await new Promise(r => setTimeout(r, 600 + Math.random() * 900));
-          if (!this.queued[path]) this.queued[path] = data;
-        } else { this.fail(e); }
+      const baseJson = this.mergeBase[path];
+      try {
+        const ref = this.db.doc(path);
+        let merged = data;
+        // Lê a versão atual da nuvem e aplica só as mudanças deste computador, numa operação única
+        await this.db.runTransaction(async tx => {
+          const snap = await tx.get(ref);
+          const server = snap.exists ? snap.data() : undefined;
+          merged = baseJson == null || server === undefined ? data : Merge.value(JSON.parse(baseJson), data, server);
+          tx.set(ref, merged);
+        });
+        // próxima mudança já na fila parte do que acabou de ser enviado
+        if (this.queued[path]) this.mergeBase[path] = JSON.stringify(data); else delete this.mergeBase[path];
+        this.sent[path] = JSON.stringify(merged); this.retried[path] = 0;
+        if (!Merge.eq(merged, data)) {   // veio junto o que outros computadores lançaram: atualiza esta tela
+          if (path === 'painel/base') this.base = clone(merged); else this.days[path.slice(5)] = clone(merged);
+          this.notify();
+        }
+      } catch (e) {
+        const code = e?.code;
+        if (['permission-denied', 'invalid-argument', 'resource-exhausted'].includes(code)) { this.fail(e); continue; }
+        // sem conexão / conflito momentâneo: guarda e tenta de novo (sem perder a base da mescla)
+        this.retried[path] = (this.retried[path] || 0) + 1;
+        if (this.retried[path] > 2) SyncUI.set('offline');
+        if (!this.queued[path]) this.queued[path] = data;
+        await new Promise(r => setTimeout(r, Math.min(15000, 800 * this.retried[path]) + Math.random() * 600));
       }
     }
     this.inflight[path] = false;
@@ -3618,6 +3699,7 @@ async function boot() {
   });
   $('#boot').hidden = true;
   route();
+  AutoUpdate.start();
 }
 boot();
 </script>
