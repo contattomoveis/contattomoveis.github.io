@@ -1277,6 +1277,7 @@ const DAY_WINDOW = 62;
 const clone = o => JSON.parse(JSON.stringify(o));
 const CloudAdapter = {
   db: null, base: null, days: {}, sent: {}, queued: {}, inflight: {}, retried: {}, listeners: [], readOnly: false,
+  loaded: {},   // como cada documento estava quando a tela carregou os dados: só o que ESTE aparelho mudou é enviado
   init(db) {
     this.db = db;
     const since = addDays(todayISO(), -DAY_WINDOW);
@@ -1285,7 +1286,7 @@ const CloudAdapter = {
       const ready = () => { if (--pending === 0) { clearTimeout(timer); resolve(true); } };
       const timer = setTimeout(() => { SyncUI.set('offline'); resolve(false); }, 10000);   // não trava a tela se a nuvem não responder
       let firstBase = true, firstDays = true;
-      db.doc('painel/base').onSnapshot(snap => {
+      db.doc('painel/base').onSnapshot({ includeMetadataChanges: true }, snap => {
         const data = snap.exists ? snap.data() : null;
         // Enquanto este computador ainda está salvando alterações, a nuvem pode devolver uma versão anterior
         // (eco de um salvamento antigo). Ignorar evita que ela apague o que acabou de ser feito.
@@ -1295,10 +1296,10 @@ const CloudAdapter = {
           this.sent['painel/base'] = JSON.stringify(data);
           if (!firstBase) this.notify();
         }
-        if (firstBase) { firstBase = false; ready(); }
+        if (firstBase && !snap.metadata.fromCache) { firstBase = false; ready(); }   // começa com a versão da nuvem, não a do cache
         if (!snap.metadata.fromCache && SyncUI.state === 'offline') SyncUI.set('ok');
       }, err => this.fail(err));
-      db.collection('dias').where('date', '>=', since).onSnapshot(qs => {
+      db.collection('dias').where('date', '>=', since).onSnapshot({ includeMetadataChanges: true }, qs => {
         let changed = false;
         for (const ch of qs.docChanges()) {
           const id = ch.doc.id;
@@ -1309,7 +1310,7 @@ const CloudAdapter = {
           this.sent['dias/' + id] = JSON.stringify(data);
         }
         if (changed && !firstDays) this.notify();
-        if (firstDays) { firstDays = false; ready(); }
+        if (firstDays && !(qs.metadata && qs.metadata.fromCache)) { firstDays = false; ready(); }
       }, err => this.fail(err));
     });
   },
@@ -1323,18 +1324,34 @@ const CloudAdapter = {
     }
     return s;
   },
+  /** Fotografia dos documentos no formato em que seriam enviados (base sem updatedAt; um por dia) */
+  docsOf(state) {
+    const { assignments = {}, routineDays = {}, updatedAt, ...base } = state;
+    const out = { 'painel/base': JSON.stringify(base) };
+    for (const d of new Set([...Object.keys(assignments), ...Object.keys(routineDays), ...Object.keys(this.days)]))
+      out['dias/' + d] = JSON.stringify({ date: d, assignments: assignments[d] || [], prepared: !!routineDays[d] });
+    return out;
+  },
+  /** Chamado pelo Store logo depois de carregar: guarda como cada documento estava */
+  markLoaded(state) { this.loaded = this.docsOf(state); },
   /* Separa o estado nos documentos e envia só os que mudaram (um envio por vez por documento). */
   write(state) {
-    const { assignments = {}, routineDays = {}, ...base } = state;
-    this.base = clone(base);
-    this.queue('painel/base', this.base);
-    const dates = new Set([...Object.keys(assignments), ...Object.keys(routineDays), ...Object.keys(this.days)]);
-    for (const d of dates) {
-      const doc = { date: d, assignments: assignments[d] || [], prepared: !!routineDays[d] };
-      const prev = this.days[d];
-      if (prev ? JSON.stringify(prev) === JSON.stringify(doc) : (!doc.assignments.length && !doc.prepared)) continue;
-      this.days[d] = clone(doc);
-      this.queue('dias/' + d, this.days[d]);
+    // Envia SÓ os documentos que este aparelho alterou desde que carregou os dados. Um documento que ele não mexeu
+    // nunca é regravado, mesmo que a cópia na memória esteja atrasada em relação à nuvem (evita apagar o que
+    // outro computador ou a TV acabou de lançar).
+    const docs = this.docsOf(state);
+    const emptyDay = d => JSON.stringify({ date: d, assignments: [], prepared: false });
+    for (const [path, json] of Object.entries(docs)) {
+      const was = this.loaded[path] ?? (path === 'painel/base' ? null : emptyDay(path.slice(5)));
+      if (json === was) continue;
+      this.loaded[path] = json;
+      if (path === 'painel/base') {
+        const { assignments, routineDays, ...base } = state;
+        this.base = clone(base); this.queue(path, this.base);
+      } else {
+        const doc = JSON.parse(json);
+        this.days[doc.date] = clone(doc); this.queue(path, this.days[doc.date]);
+      }
     }
   },
   /** Há alteração deste documento esperando para ser enviada ou sendo enviada agora? */
@@ -1434,6 +1451,7 @@ const Store = {
       routineDays: d.routineDays && typeof d.routineDays === 'object' ? d.routineDays : {},
       extensions: Array.isArray(d.extensions) ? d.extensions : []
     };
+    this.adapter.markLoaded?.(this.state);   // nuvem: a partir daqui, só o que mudar neste aparelho é enviado
     this._migrateMachines();
     return this.state;
   },
